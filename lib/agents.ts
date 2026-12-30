@@ -353,6 +353,38 @@ export async function runAppetite(s: Submission) {
     const result = (["within", "exception", "outside", "cannot_assess"].includes(f.result) ? f.result : "cannot_assess") as Finding["result"];
     findings.push({ rule_id: rule.id, rule_text: rule.text, result, explanation: f.explanation, fact_keys: (f.fact_keys ?? []).filter((k) => keys.has(k)) });
   }
+  // Four rules are plain arithmetic or presence checks. Code settles them, so a model slip on a
+  // mechanical rule can never send a file the wrong way. The agent's judgement stays for the rest.
+  const missingKeys = s.facts.filter((f) => f.required && f.check === "missing").map((f) => f.key);
+  const locMissing = missingKeys.filter((k) => /^loc\d+\.(year_built|construction|sprinklered)$/.test(k));
+  const settled: Record<string, { result: Finding["result"]; explanation: string; fact_keys: string[] }> = {
+    "CL-1": missingKeys.includes("claims_history")
+      ? { result: "cannot_assess", explanation: "No claims history document was received with the submission.", fact_keys: ["claims_history"] }
+      : { result: "within", explanation: `${get("claims_history")}.`, fact_keys: ["claims_history"] },
+    "BL-4": locMissing.length
+      ? { result: "cannot_assess", explanation: `Not provided: ${locMissing.join(", ")}.`, fact_keys: locMissing }
+      : { result: "within", explanation: "Year built, construction and sprinkler status are provided for every location.", fact_keys: [] },
+    "VL-1": v.match
+      ? { result: "within", explanation: `The stated total ${usd(v.stated)} equals the sum of the location values.`, fact_keys: ["stated_total_insured_value"] }
+      : v.resolved
+        ? { result: "within", explanation: `The stated total ${usd(v.stated)} differed from the sum ${usd(v.computed)}. ${v.resolved.by} set the agreed value at ${usd(v.resolved.value)}.`, fact_keys: ["stated_total_insured_value"] }
+        : { result: "exception", explanation: `The stated total ${usd(v.stated)} does not equal the sum of the location values ${usd(v.computed)}.`, fact_keys: ["stated_total_insured_value"] },
+    "AU-2": tiv != null && tiv > CUO_TIV_LIMIT
+      ? { result: "exception", explanation: `Total insured value ${usd(tiv)} is above ${usd(CUO_TIV_LIMIT)}.`, fact_keys: ["stated_total_insured_value"] }
+      : { result: "within", explanation: `Total insured value ${usd(tiv)} is not above ${usd(CUO_TIV_LIMIT)}.`, fact_keys: ["stated_total_insured_value"] },
+  };
+  for (const [id, fix] of Object.entries(settled)) {
+    const rule = ruleById(id)!;
+    const i = findings.findIndex((f) => f.rule_id === id);
+    if (i >= 0 && findings[i].result !== fix.result) notes.push(`Rule ${id} is a mechanical check. The agent said "${findings[i].result}"; code set it to "${fix.result}".`);
+    const entry: Finding = { rule_id: id, rule_text: rule.text, ...fix };
+    if (i >= 0) findings[i] = entry;
+    else findings.push(entry);
+  }
+  // AU-1 only restates the routing rule, which code applies below.
+  for (let i = findings.length - 1; i >= 0; i--) if (findings[i].rule_id === "AU-1") findings.splice(i, 1);
+  findings.sort((a, b) => RULES.findIndex((r) => r.id === a.rule_id) - RULES.findIndex((r) => r.id === b.rule_id));
+
   if (!calls.some((c) => c.name === "read_guide_section")) notes.push("The agent answered without reading the guide. Treat its findings with caution.");
 
   // Routing is decided by code from Dana's two rules, never by the model.

@@ -1,9 +1,6 @@
 import type { NextConfig } from "next";
 
-const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
-};
+// An internal tool where every screen shows live data, so nothing is prerendered or cached.
+const nextConfig: NextConfig = {};
 
 export default nextConfig;

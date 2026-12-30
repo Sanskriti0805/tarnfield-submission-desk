@@ -1,7 +1,7 @@
 import { jsonCall, toolAgent } from "./llm";
 import { db } from "./db";
 import { record, AGENT_ACTOR } from "./audit";
-import { CUO_TIV_LIMIT, GUIDE_VERSION, RULES, guideAsText, ruleById } from "./appetite";
+import { ACCEPTED_STATES, CUO_TIV_LIMIT, GUIDE_VERSION, RULES, guideAsText, ruleById } from "./appetite";
 import type { AgentRun, Brief, BrokerEmail, Checks, Doc, Fact, Finding, Issue, Route, Submission, ValueCheck } from "./types";
 
 // Four agents, each with one job. None of them can quote, decline or refer: they have no tool
@@ -87,7 +87,8 @@ function toFact(key: string, label: string, group: string, c: Cited | undefined,
   if (!c || c.value == null || String(c.value).trim() === "") return { key, label, group, value: null, source: null, check: "missing", required };
   const value = String(c.value).trim();
   const doc = docs.find((d) => d.id === c.doc);
-  const quote = (c.quote ?? "").trim();
+  // Drop any line marker the model copied by mistake; the check below is against the raw lines.
+  const quote = (c.quote ?? "").replace(/\[line \d+\]/g, " ").replace(/\s+/g, " ").trim();
   let line = c.line ?? 0;
   let ok = false;
   if (doc && quote) {
@@ -373,6 +374,17 @@ export async function runAppetite(s: Submission) {
       ? { result: "exception", explanation: `Total insured value ${usd(tiv)} is above ${usd(CUO_TIV_LIMIT)}.`, fact_keys: ["stated_total_insured_value"] }
       : { result: "within", explanation: `Total insured value ${usd(tiv)} is not above ${usd(CUO_TIV_LIMIT)}.`, fact_keys: ["stated_total_insured_value"] },
   };
+  // Two more that code can settle in the clear-cut direction only. If a building predates 1970
+  // or a state is off the list, the agent's finding stands, because the guide allows judgement there.
+  const years = locKeys.map((k) => parseInt(get(`${k}.year_built`) ?? "", 10));
+  if (years.length && years.every((y) => y >= 1970)) {
+    settled["BL-1"] = { result: "within", explanation: `Every building was built in 1970 or later (${years.join(", ")}).`, fact_keys: locKeys.map((k) => `${k}.year_built`) };
+  }
+  const states = locKeys.map((k) => (get(`${k}.state`) ?? "").trim().toUpperCase());
+  if (states.length && states.every((st) => ACCEPTED_STATES.includes(st))) {
+    settled["ST-1"] = { result: "within", explanation: `All locations are in accepted states (${[...new Set(states)].join(", ")}).`, fact_keys: locKeys.map((k) => `${k}.state`) };
+    for (let i = findings.length - 1; i >= 0; i--) if (findings[i].rule_id === "ST-2") findings.splice(i, 1);
+  }
   for (const [id, fix] of Object.entries(settled)) {
     const rule = ruleById(id)!;
     const i = findings.findIndex((f) => f.rule_id === id);

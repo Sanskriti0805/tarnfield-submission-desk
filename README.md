@@ -30,7 +30,7 @@ After each agent, plain code checks its work:
 
 - Quotes are verified against the cited line.
 - Missing required fields and the insured value check are computed, not asked of the model.
-- Four guide rules are plain presence or arithmetic checks (claims history received, building details present, values add up, the $50 million limit). Code settles those and notes when it overrules the agent.
+- Some guide rules are plain presence or arithmetic checks (claims history received, building details present, values add up, the $50 million limit, every building built in 1970 or later, every state on the accepted list). Code settles those and notes when it overrules the agent.
 - A finding that cites a rule that does not exist is dropped.
 - A "quote" recommendation is overruled if information is missing, there is a guide exception, or the value is above authority. The record notes when this happens.
 
